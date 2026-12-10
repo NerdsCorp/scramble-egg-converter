@@ -6,6 +6,7 @@ use App\Enums\TablerIcon;
 use App\Models\Egg;
 use BackedEnum;
 use Filament\Actions\Action;
+use Filament\Actions\BulkAction;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
@@ -13,7 +14,9 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Collection;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use ZipArchive;
 
 class ScrambleEggConverter extends Page implements HasTable
 {
@@ -76,13 +79,13 @@ class ScrambleEggConverter extends Page implements HasTable
             ])
             ->recordActions([
                 Action::make('exclude_export_pelican')
-                    ->label('Pelican')
+                    ->label('Pelican (PLCN_v3)')
                     ->color('gray')
                     ->icon(TablerIcon::Download)
                     ->button()
                     ->schema([
                         Select::make('format')
-                            ->label('Pelican Format')
+                            ->label('PLCN_v3 Format')
                             ->options([
                                 'yaml' => 'YAML',
                                 'json' => 'JSON',
@@ -97,6 +100,26 @@ class ScrambleEggConverter extends Page implements HasTable
                     ->icon(TablerIcon::Download)
                     ->button()
                     ->action(fn (Egg $record) => $this->download($record->id, 'pterodactyl')),
+            ])
+            ->toolbarActions([
+                BulkAction::make('bulk_export_pelican')
+                    ->label('Export Pelican PLCN_v3')
+                    ->icon(TablerIcon::Download)
+                    ->schema([
+                        Select::make('format')
+                            ->label('PLCN_v3 Format')
+                            ->options([
+                                'yaml' => 'YAML',
+                                'json' => 'JSON',
+                            ])
+                            ->default('yaml')
+                            ->required(),
+                    ])
+                    ->action(fn (Collection $records, array $data) => $this->downloadBulk($records, 'pelican', $data['format'] ?? 'yaml')),
+                BulkAction::make('bulk_export_pterodactyl')
+                    ->label('Export Pterodactyl PTDL_v2')
+                    ->icon(TablerIcon::Download)
+                    ->action(fn (Collection $records) => $this->downloadBulk($records, 'pterodactyl')),
             ])
             ->emptyStateHeading('No eggs found.');
     }
@@ -137,6 +160,72 @@ class ScrambleEggConverter extends Page implements HasTable
             'Content-Type' => $isPelican
                 ? (($pelicanFormat === 'json') ? 'application/json' : 'application/x-yaml')
                 : 'application/json',
+        ]);
+    }
+
+    /**
+     * @param Collection<int, Egg> $eggs
+     */
+    public function downloadBulk(Collection $eggs, string $target, ?string $pelicanFormat = null): ?StreamedResponse
+    {
+        if ($eggs->isEmpty()) {
+            Notification::make()
+                ->danger()
+                ->title('Select at least one egg to export.')
+                ->send();
+
+            return null;
+        }
+
+        if (!in_array($target, ['pelican', 'pterodactyl'], true)) {
+            Notification::make()
+                ->danger()
+                ->title('Invalid export type.')
+                ->send();
+
+            return null;
+        }
+
+        if ($target === 'pelican' && !in_array($pelicanFormat, ['json', 'yaml'], true)) {
+            $pelicanFormat = 'yaml';
+        }
+
+        $tempPath = tempnam(sys_get_temp_dir(), 'egg-export-');
+        if ($tempPath === false) {
+            throw new \RuntimeException('Unable to create temporary archive for egg export.');
+        }
+
+        $archive = new ZipArchive();
+        if ($archive->open($tempPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+            @unlink($tempPath);
+            throw new \RuntimeException('Unable to create archive for egg export.');
+        }
+
+        try {
+            $converter = app(\ScrambleEggConverter\Services\EggExportConverterService::class); // @phpstan-ignore myCustomRules.forbiddenGlobalFunctions
+            $extension = $target === 'pelican' && $pelicanFormat === 'yaml' ? 'yaml' : 'json';
+            foreach ($eggs as $egg) {
+                $payload = $converter->export($egg, $target, $pelicanFormat);
+                $archive->addFromString(
+                    sprintf('%s-%s.%s', $target, $egg->getKebabName(), $extension),
+                    $payload
+                );
+            }
+        } catch (\Throwable $exception) {
+            $archive->close();
+            @unlink($tempPath);
+            throw $exception;
+        }
+
+        $archive->close();
+        $formatSuffix = $target === 'pelican' ? '-' . $pelicanFormat : '';
+        $fileName = sprintf('%s-eggs%s.zip', $target, $formatSuffix);
+
+        return response()->streamDownload(function () use ($tempPath) {
+            readfile($tempPath);
+            @unlink($tempPath);
+        }, $fileName, [
+            'Content-Type' => 'application/zip',
         ]);
     }
 }

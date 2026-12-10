@@ -7,8 +7,10 @@ A [Pelican Panel](https://pelican.dev) plugin for egg developers who want to con
 
 Adds an admin-only sidebar page with support for exporting eggs as:
 
-- **Pelican JSON** or **Pelican YAML**
-- **Pterodactyl JSON** (converted from Pelican's export format)
+- **Pelican PLCN_v3 JSON** or **Pelican PLCN_v3 YAML**, using Pelican's native egg exporter
+- **Pterodactyl PTDL_v2 JSON** (converted from Pelican's export format)
+
+Select multiple eggs in the table to download a ZIP containing one export file per egg.
 
 ## Installation
 
