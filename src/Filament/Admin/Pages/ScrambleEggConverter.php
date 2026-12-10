@@ -197,7 +197,6 @@ class ScrambleEggConverter extends Page implements HasTable
 
         $archive = new ZipArchive();
         if ($archive->open($tempPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
-            @unlink($tempPath);
             throw new \RuntimeException('Unable to create archive for egg export.');
         }
 
@@ -213,7 +212,6 @@ class ScrambleEggConverter extends Page implements HasTable
             }
         } catch (\Throwable $exception) {
             $archive->close();
-            @unlink($tempPath);
             throw $exception;
         }
 
@@ -221,11 +219,8 @@ class ScrambleEggConverter extends Page implements HasTable
         $formatSuffix = $target === 'pelican' ? '-' . $pelicanFormat : '';
         $fileName = sprintf('%s-eggs%s.zip', $target, $formatSuffix);
 
-        return response()->streamDownload(function () use ($tempPath) {
-            readfile($tempPath);
-            @unlink($tempPath);
-        }, $fileName, [
+        return response()->download($tempPath, $fileName, [
             'Content-Type' => 'application/zip',
-        ]);
+        ])->deleteFileAfterSend(true);
     }
 }
